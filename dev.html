@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KifuDrill — 围棋恶手提取与 FSRS 间隔复习</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <span class="brand-stone black"></span>
+        <span class="brand-stone white"></span>
+      </div>
+      <div class="brand-text">
+        <span class="brand-name" id="brand-name">KifuDrill</span>
+        <span class="brand-sub" id="brand-sub">围棋恶手提取 · FSRS 间隔复习</span>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-view="drill" id="tab-drill" role="tab">
+        <span data-i18n="navDrill">今日复习</span>
+        <span class="nav-badge" id="due-badge">30</span>
+      </button>
+      <button class="nav-tab" data-view="yose" id="tab-yose" role="tab">
+        <span data-i18n="navYose">官子训练营</span>
+        <span class="nav-badge yose-badge" id="yose-badge">0/10</span>
+      </button>
+      <button class="nav-tab" data-view="import" id="tab-import" role="tab">
+        <span data-i18n="navImport">导入棋谱</span>
+      </button>
+      <button class="nav-tab" data-view="deck" id="tab-deck" role="tab">
+        <span data-i18n="navDeck">牌组与统计</span>
+      </button>
+    </nav>
+
+    <div class="topbar-controls">
+      <button class="icon-btn" id="btn-sound" title="Toggle stone clack audio">
+        <span id="sound-label">落子音开</span>
+      </button>
+      <button class="icon-btn" id="btn-lang" title="Switch Chinese / English">
+        中 / EN
+      </button>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <!-- ==================== VIEW 1: DRILL WORKSPACE ==================== -->
+    <section class="view-section active" id="view-drill">
+      <div class="drill-cat-bar">
+        <div class="filter-pills" id="drill-category-pills">
+          <button class="filter-pill active" data-cat="all"><span data-i18n="catAll">全部</span> <span class="cat-count" id="dcat-all">30</span></button>
+          <button class="filter-pill" data-cat="life_death"><span data-i18n="catLifeDeath">死活</span> <span class="cat-count" id="dcat-life_death">7</span></button>
+          <button class="filter-pill" data-cat="tesuji"><span data-i18n="catTesuji">手筋</span> <span class="cat-count" id="dcat-tesuji">9</span></button>
+          <button class="filter-pill" data-cat="shape"><span data-i18n="catShape">棋形</span> <span class="cat-count" id="dcat-shape">5</span></button>
+          <button class="filter-pill" data-cat="endgame"><span data-i18n="catEndgame">官子</span> <span class="cat-count" id="dcat-endgame">5</span></button>
+          <button class="filter-pill" data-cat="blunder"><span data-i18n="catBlunder">实战恶手</span> <span class="cat-count" id="dcat-blunder">4</span></button>
+        </div>
+      </div>
+
+      <div id="drill-workspace" class="drill-layout">
+        <!-- Left: Goban Board -->
+        <div class="board-column">
+          <div class="goban-frame">
+            <canvas id="goban-canvas" class="goban-canvas" width="590" height="590"></canvas>
+          </div>
+          <div class="board-toolbar">
+            <div class="toolbar-group">
+              <button class="btn" id="btn-zoom">
+                <span id="zoom-label">局部缩放</span>
+                <span class="kbd">Z</span>
+              </button>
+              <button class="btn" id="btn-hint">
+                <span data-i18n="btnHint">提示</span>
+                <span class="kbd">H</span>
+              </button>
+              <button class="btn" id="btn-reset">
+                <span data-i18n="btnReset">重置</span>
+                <span class="kbd">R</span>
+              </button>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn" id="btn-pv-toggle">
+                <span data-i18n="btnPv">变化图</span>
+                <span class="kbd">V</span>
+              </button>
+              <button class="btn" id="btn-reveal">
+                <span data-i18n="btnShowAnswer">看正解</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Tactical Card & FSRS Dock -->
+        <div class="panel-column">
+          <div class="card">
+            <div class="drill-meta-row">
+              <div class="pill-group">
+                <span class="pill category" id="drill-category">枷吃</span>
+                <span class="pill" id="drill-boardsize">9×9</span>
+                <span class="pill" id="drill-move-num">第 15 手</span>
+                <span class="pill blunder-loss" id="drill-loss-pill">-10.5目</span>
+              </div>
+              <div class="turn-badge" id="drill-turn-badge">
+                <span class="stone-dot black" id="drill-turn-dot"></span>
+                <span id="drill-turn-text">黑先</span>
+              </div>
+            </div>
+
+            <h1 class="drill-title" id="drill-title">枷吃：隔空罩住断子</h1>
+            <div class="drill-game-info" id="drill-game-info"></div>
+
+            <!-- Interactive Feedback Banner -->
+            <div class="status-banner" id="status-banner">
+              <div id="status-text">请在棋盘上直接落子，找出 AI 推荐的最佳选点。</div>
+              <div class="banner-actions" id="banner-actions"></div>
+            </div>
+
+            <!-- Revealed Analysis (Winrate/Score comparison + Explanation + PV Stepper) -->
+            <div id="analysis-panel" style="display: none;">
+              <div class="eval-compare" id="eval-compare"></div>
+              <div class="explanation-box" id="explanation-box"></div>
+              <div class="pv-box" id="pv-box">
+                <div class="pv-seq" id="pv-seq"></div>
+                <div class="pv-controls">
+                  <button class="pv-btn" id="pv-prev" title="Previous PV move">◀</button>
+                  <button class="pv-btn" id="pv-next" title="Next PV move">▶</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- FSRS-4.5 Rating Card -->
+          <div class="card fsrs-card">
+            <div class="fsrs-header">
+              <span class="fsrs-title" data-i18n="fsrsTitle">FSRS-4.5 间隔复习评分</span>
+              <span class="pill" id="queue-progress">1 / 12</span>
+            </div>
+
+            <div class="fsrs-grid">
+              <button class="fsrs-btn again" data-rating="1" id="rate-1">
+                <span class="fsrs-name"><span class="kbd">1</span> <span data-i18n="fsrsAgain">重来</span></span>
+                <span class="fsrs-int" id="int-1">10分钟</span>
+              </button>
+              <button class="fsrs-btn hard" data-rating="2" id="rate-2">
+                <span class="fsrs-name"><span class="kbd">2</span> <span data-i18n="fsrsHard">困难</span></span>
+                <span class="fsrs-int" id="int-2">1天</span>
+              </button>
+              <button class="fsrs-btn good" data-rating="3" id="rate-3">
+                <span class="fsrs-name"><span class="kbd">3</span> <span data-i18n="fsrsGood">良好</span></span>
+                <span class="fsrs-int" id="int-3">3天</span>
+              </button>
+              <button class="fsrs-btn easy" data-rating="4" id="rate-4">
+                <span class="fsrs-name"><span class="kbd">4</span> <span data-i18n="fsrsEasy">简单</span></span>
+                <span class="fsrs-int" id="int-4">16天</span>
+              </button>
+            </div>
+
+            <div class="fsrs-telemetry">
+              <div class="tele-item">
+                <span class="tele-label" data-i18n="telemetryStability">稳定性 S</span>
+                <span class="tele-val" id="tele-s">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label" data-i18n="telemetryDifficulty">难度 D</span>
+                <span class="tele-val" id="tele-d">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label" data-i18n="telemetryRetrievability">提取率 R</span>
+                <span class="tele-val" id="tele-r">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label" data-i18n="telemetryReps">复习次数</span>
+                <span class="tele-val" id="tele-reps">0</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="shortcuts-line" id="shortcuts-line">
+            快捷键：1-4 评分 · H 提示 · R 重置 · V 变化图 · Z 局部/全盘
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty / All Caught Up State -->
+      <div id="caught-up-panel" class="card caught-up-card" style="display: none;">
+        <h2 data-i18n="allCaughtUpTitle">今日待复习已全部清零</h2>
+        <p data-i18n="allCaughtUpDesc">你可以切换“自由练习”重刷已有题库，或拖入新的 KataGo / LizzieYzy 棋谱提取恶手。</p>
+        <div class="caught-up-actions">
+          <button class="btn btn-primary" id="btn-practice-anyway" data-i18n="practiceAnyway">继续自由练习</button>
+          <button class="btn" id="btn-go-import" data-i18n="goImport">导入新棋谱</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: IMPORT SGF ==================== -->
+    <section class="view-section" id="view-import">
+      <div class="import-grid">
+        <div class="card">
+          <h2 style="margin: 0 0 6px; font-size: 18px;" data-i18n="importTitle">导入 KataGo / LizzieYzy / KaTrain 棋谱</h2>
+          <p style="margin: 0 0 16px; color: var(--ink-secondary); font-size: 13px;" data-i18n="importDesc">
+            支持批量拖入 .sgf 文件或直接粘贴 SGF 文本。自动识别 LizzieYzy LZ/LZOP、KaTrain 评注与分支、以及经典死活题合集。
+          </p>
+
+          <div class="drop-zone" id="sgf-drop-zone">
+            <div class="drop-zone-title" data-i18n="dropZoneTitle">拖放 .sgf 棋谱文件，或直接按 ⌘V 粘贴棋谱</div>
+            <div class="drop-zone-sub" data-i18n="dropZoneSub">在 LizzieYzy 中复制棋谱后切回本页粘贴即可秒出恶手 · 100% 本地解析</div>
+            <div class="drop-actions">
+              <button class="btn btn-primary" id="btn-choose-sgf" type="button" data-i18n="btnChooseFiles">选择 SGF 文件</button>
+              <button class="btn btn-jade" id="btn-paste-clipboard" type="button">
+                <span data-i18n="btnPasteSgf">粘贴 SGF</span>
+                <span class="kbd" id="paste-kbd-hint">⌘V</span>
+              </button>
+              <button class="btn btn-indigo" id="btn-fetch-lizzie" type="button" data-i18n="btnFetchLizzie">从 LizzieYzy 拉取</button>
+              <button class="btn" id="btn-load-sample" type="button" data-i18n="btnLoadSample">加载内置 KataGo 示例棋谱</button>
+            </div>
+            <input type="file" id="sgf-file-input" accept=".sgf,.SGF,text/plain" multiple style="display: none;" />
+          </div>
+
+          <div class="lizzie-live-bar" id="lizzie-live-bar">
+            <div class="lizzie-bar-head">
+              <span class="lizzie-bar-title" data-i18n="lizzieBarTitle">LizzieYzy 本地直连（Patch #4 · 仅限本机 loopback）</span>
+              <span class="pill">127.0.0.1</span>
+            </div>
+            <div class="lizzie-bar-row">
+              <input type="url" id="inp-lizzie-url" class="lizzie-url-input" value="http://127.0.0.1:8080/api/current.sgf" spellcheck="false" autocomplete="off" />
+              <button class="btn btn-indigo" id="btn-fetch-lizzie-inline" type="button" data-i18n="lizzieBarBtn">拉取当前棋谱</button>
+            </div>
+            <div class="lizzie-fetch-status" id="lizzie-fetch-status"></div>
+          </div>
+
+          <div class="settings-grid">
+            <div class="field">
+              <label for="inp-wr-drop" data-i18n="thresholdWr">胜率跌幅阈值 (%)</label>
+              <input type="number" id="inp-wr-drop" value="8" min="1" max="80" step="1" />
+            </div>
+            <div class="field">
+              <label for="inp-score-drop" data-i18n="thresholdScore">目数亏损阈值 (目)</label>
+              <input type="number" id="inp-score-drop" value="3.0" min="0.5" max="50" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="sel-side" data-i18n="filterSide">提取方</label>
+              <select id="sel-side">
+                <option value="both" data-i18n="sideBoth">黑白双方</option>
+                <option value="B" data-i18n="sideBlack">仅黑棋</option>
+                <option value="W" data-i18n="sideWhite">仅白棋</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sel-mode" data-i18n="importMode">解析模式</label>
+              <select id="sel-mode">
+                <option value="auto" data-i18n="modeAuto">智能识别（恶手优先 / 死活兜底）</option>
+                <option value="blunder" data-i18n="modeBlunder">仅 KataGo 恶手提取</option>
+                <option value="tsumego" data-i18n="modeTsumego">死活 / 手筋题库模式</option>
+              </select>
+            </div>
+          </div>
+
+          <textarea class="paste-area" id="sgf-paste-area" placeholder="在此粘贴 SGF 文本，例如 (;GM[1]SZ[19]...;B[pd]LZ[KataGo ...])"></textarea>
+          <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
+            <button class="btn btn-primary" id="btn-parse-paste" data-i18n="btnParsePaste">解析粘贴的 SGF</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <h3 style="margin: 0; font-size: 16px;" id="extracted-header">已解析出 0 道题目</h3>
+            <div class="toolbar-group">
+              <button class="btn" id="btn-sel-all" style="padding: 4px 10px; font-size: 12px;" data-i18n="btnSelectAll">全选</button>
+              <button class="btn" id="btn-sel-none" style="padding: 4px 10px; font-size: 12px;" data-i18n="btnSelectNone">全不选</button>
+            </div>
+          </div>
+
+          <div class="preview-list" id="import-preview-list">
+            <div style="padding: 28px 12px; text-align: center; color: var(--ink-muted); font-size: 13px;" id="import-empty-msg">
+              拖入 .sgf 文件或点击左侧“加载内置 KataGo 示例棋谱”即可立即体验恶手自动提取。
+            </div>
+          </div>
+
+          <div style="margin-top: 14px; display: flex; justify-content: flex-end;">
+            <button class="btn btn-jade" id="btn-commit-import" disabled>加入 FSRS 复习牌组 (0)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: DECK & STATS ==================== -->
+    <section class="view-section" id="view-deck">
+      <div class="kpi-row">
+        <div class="kpi-tile">
+          <div class="kpi-label" data-i18n="statDue">今日待复习</div>
+          <div class="kpi-value vermilion" id="kpi-due">12</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label" data-i18n="statRetention">记忆保留率</div>
+          <div class="kpi-value jade" id="kpi-retention">—</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label" data-i18n="statStability">平均稳定性</div>
+          <div class="kpi-value" id="kpi-stability">—</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label" data-i18n="statLossSaved">已巩固恶手目数</div>
+          <div class="kpi-value" id="kpi-loss-saved">0.0目</div>
+        </div>
+      </div>
+
+      <div class="card heatmap-card">
+        <div class="heatmap-header">
+          <span style="font-weight: 700; font-size: 14px;" data-i18n="heatmapTitle">近 90 天复习热力图</span>
+          <div class="heatmap-legend">
+            <span data-i18n="heatmapLess">少</span>
+            <span class="heatmap-swatch" style="background: #ECE4D4;"></span>
+            <span class="heatmap-swatch" style="background: #B9DFC8;"></span>
+            <span class="heatmap-swatch" style="background: #6DB88F;"></span>
+            <span class="heatmap-swatch" style="background: #2F7A52;"></span>
+            <span data-i18n="heatmapMore">多</span>
+          </div>
+        </div>
+        <div class="heatmap-wrap" id="heatmap-container"></div>
+      </div>
+
+      <div class="card">
+        <div class="deck-header-row">
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <h3 style="margin: 0; font-size: 16px;" data-i18n="deckTableTitle">牌组管理</h3>
+            <div class="filter-pills" id="deck-filter-pills">
+              <button class="filter-pill active" data-filter="all" data-i18n="deckFilterAll">全部</button>
+              <button class="filter-pill" data-filter="due" data-i18n="deckFilterDue">待复习</button>
+              <button class="filter-pill" data-filter="custom" data-i18n="deckFilterCustom">导入棋谱</button>
+              <button class="filter-pill" data-filter="builtin" data-i18n="deckFilterBuiltin">内置精选</button>
+            </div>
+          </div>
+
+          <div class="toolbar-group">
+            <button class="btn" id="btn-export-json" data-i18n="btnExportJson">导出 JSON 牌组</button>
+            <button class="btn" id="btn-import-json" data-i18n="btnImportJson">导入 JSON 牌组</button>
+            <input type="file" id="json-file-input" accept=".json,application/json" style="display: none;" />
+            <button class="btn btn-danger-ghost" id="btn-reset-progress" data-i18n="btnResetProgress">重置复习进度</button>
+          </div>
+        </div>
+
+        <div class="deck-cat-row">
+          <div class="filter-pills" id="deck-category-pills">
+            <button class="filter-pill active" data-cat="all" data-i18n="catAll">全部</button>
+            <button class="filter-pill" data-cat="life_death" data-i18n="catLifeDeath">死活</button>
+            <button class="filter-pill" data-cat="tesuji" data-i18n="catTesuji">手筋</button>
+            <button class="filter-pill" data-cat="shape" data-i18n="catShape">棋形</button>
+            <button class="filter-pill" data-cat="endgame" data-i18n="catEndgame">官子</button>
+            <button class="filter-pill" data-cat="blunder" data-i18n="catBlunder">实战恶手</button>
+          </div>
+        </div>
+
+        <div class="deck-table-wrap">
+          <table class="deck-table">
+            <thead>
+              <tr>
+                <th data-i18n="colTitle">题目 / 棋局</th>
+                <th data-i18n="colCategory">分类</th>
+                <th data-i18n="colLoss">恶手损失</th>
+                <th data-i18n="colState">FSRS 状态</th>
+                <th data-i18n="colNextDue">下次复习</th>
+                <th data-i18n="colAction">操作</th>
+              </tr>
+            </thead>
+            <tbody id="deck-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: YOSE VALUE LAB ==================== -->
+    <section class="view-section" id="view-yose">
+      <div class="card yose-hero-card">
+        <div class="yose-hero-top">
+          <div>
+            <h2 class="yose-hero-title" data-i18n="yoseLabTitle">官子价值与先手/后手计算训练营</h2>
+            <p class="yose-hero-sub" data-i18n="yoseLabSub">出入计算（Deiri = 黑先 − 白先）· 双倍价值折算（后手 1× / 先手与逆先手 2× / 双先手 4×）· 单手温度对比</p>
+          </div>
+          <div class="yose-kpi-strip">
+            <div class="yose-kpi-chip">
+              <span class="yose-kpi-label" data-i18n="yoseStatSolved">已掌握</span>
+              <span class="yose-kpi-val jade" id="yose-solved-val">0 / 10</span>
+            </div>
+            <div class="yose-kpi-chip">
+              <span class="yose-kpi-label" data-i18n="yoseStatAccuracy">首次正确率</span>
+              <span class="yose-kpi-val" id="yose-acc-val">—</span>
+            </div>
+          </div>
+        </div>
+        <div class="yose-formula-strip" data-i18n="yoseFormulaRule">
+          公式：出入 = 黑先 − 白先 ｜ 等效后手 = 出入 × 倍数 ｜ 同值次序：双先手 &gt; 己方先手 &gt; 逆先手 &gt; 后手
+        </div>
+        <div class="yose-step-pills" id="yose-step-pills"></div>
+      </div>
+
+      <div class="card yose-exercise-card" id="yose-exercise-card">
+        <div class="yose-ex-header">
+          <div class="pill-group">
+            <span class="pill category" id="yose-ex-num">#1 / 10</span>
+            <span class="pill" id="yose-ex-mode">优先级决断</span>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn" id="btn-yose-prev" type="button" data-i18n="yoseBtnPrev">上一题</button>
+            <button class="btn btn-primary" id="btn-yose-next" type="button" data-i18n="yoseBtnNext">下一题</button>
+            <button class="btn btn-danger-ghost" id="btn-yose-reset" type="button" data-i18n="yoseBtnReset">重刷本营</button>
+          </div>
+        </div>
+
+        <h3 class="yose-ex-title" id="yose-ex-title"></h3>
+        <p class="yose-ex-prompt" id="yose-ex-prompt"></p>
+
+        <div id="yose-options-container"></div>
+
+        <div class="status-banner" id="yose-feedback" style="display: none;"></div>
+        <div class="yose-breakdown-wrap" id="yose-breakdown" style="display: none;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Manual SGF Paste Modal (fallback when browser clipboard permission is unavailable) -->
+  <div class="paste-modal-backdrop" id="paste-modal" role="dialog" aria-modal="true" aria-labelledby="paste-modal-title">
+    <div class="paste-modal">
+      <div class="paste-modal-header">
+        <h3 id="paste-modal-title" data-i18n="pasteModalTitle">粘贴 LizzieYzy / KataGo SGF 棋谱</h3>
+        <button class="paste-modal-close" id="btn-close-paste-modal" type="button" aria-label="Close">×</button>
+      </div>
+      <p class="paste-modal-desc" data-i18n="pasteModalDesc">
+        在 LizzieYzy 中按 ⌘C / Ctrl+C 复制带分析的棋谱，粘贴到下方即可自动提取恶手（支持 LZ / LZOP / KaTrain）。
+      </p>
+      <div class="paste-modal-status" id="paste-modal-status"></div>
+      <textarea class="paste-area paste-modal-textarea" id="paste-modal-textarea" placeholder="在此按 ⌘V / Ctrl+V 粘贴 (;GM[1]...) 棋谱文本..."></textarea>
+      <div class="paste-modal-footer">
+        <button class="btn" id="btn-paste-modal-cancel" type="button" data-i18n="btnCancel">取消</button>
+        <button class="btn btn-primary" id="btn-paste-modal-preview" type="button" data-i18n="btnPastePreview">解析并预览恶手</button>
+        <button class="btn btn-jade" id="btn-paste-modal-direct" type="button" data-i18n="btnPasteDirectImport">解析并直接加入牌组</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="global-drop-overlay" id="global-drop-overlay">
+    <div class="global-drop-box" data-i18n="globalDropOverlay">松开鼠标即可解析 .sgf 棋谱并提取恶手</div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
